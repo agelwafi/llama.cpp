@@ -1,0 +1,74 @@
+# Windows x64 CUDA 13.5 build of llama.cpp PR #33879 (DFlash feature source) for an RTX 5090 (sm_120a).
+# Same CUDA toolkit install (.github/actions/windows-setup-cuda) and MSVC 2022 toolchain as the official
+# release job "windows-cuda"; one job, llama-server + llama-bench only, CUDA arch 120a-real only.
+name: win-cuda-pr33879
+
+on:
+  push:
+    branches: [win-cuda-pr33879]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 300
+    steps:
+      - name: Clone
+        uses: actions/checkout@v6
+
+      - name: Install Cuda Toolkit
+        uses: ./.github/actions/windows-setup-cuda
+        with:
+          cuda_version: '13.5'
+          cuda_arch: x64
+
+      - name: Install Ninja
+        run: choco install ninja
+
+      - name: Build
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
+          cmake -S . -B build -G "Ninja Multi-Config" ^
+            -DGGML_BACKEND_DL=ON ^
+            -DGGML_NATIVE=OFF ^
+            -DGGML_CUDA=ON ^
+            -DCMAKE_CUDA_ARCHITECTURES=120a-real ^
+            -DLLAMA_OPENSSL=OFF ^
+            -DLLAMA_BUILD_TESTS=OFF
+          if errorlevel 1 exit /b 1
+          set /A NINJA_JOBS=%NUMBER_OF_PROCESSORS%
+          cmake --build build --config Release -j %NINJA_JOBS% --target llama-server llama-bench ggml-cpu ggml-cuda
+          if errorlevel 1 exit /b 1
+          dir build\bin\Release
+
+      - name: Check the PR flag is in the binary
+        continue-on-error: true
+        shell: cmd
+        run: |
+          build\bin\Release\llama-server.exe --help > help.txt 2>&1
+          findstr /C:"spec-draft-feature-source" help.txt
+          findstr /C:"draft-dflash2" help.txt
+
+      - name: Pack
+        shell: pwsh
+        run: |
+          $name = "llama-pr33879-5a3e862-bin-win-cuda-13.5-x64"
+          New-Item -ItemType Directory -Force -Path $name | Out-Null
+          Copy-Item build\bin\Release\*.exe, build\bin\Release\*.dll -Destination $name
+          Get-ChildItem $name | Format-Table Name, Length -AutoSize
+          7z a "$name.zip" ".\$name\*"
+          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
+          Get-Content "$name.zip.sha256"
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: llama-pr33879-5a3e862-bin-win-cuda-13.5-x64
+          path: |
+            llama-pr33879-5a3e862-bin-win-cuda-13.5-x64.zip
+            llama-pr33879-5a3e862-bin-win-cuda-13.5-x64.zip.sha256
+          retention-days: 7
