@@ -1,0 +1,27 @@
+# Collect the app-local Visual C++ 2022 runtime DLLs (CRT + OpenMP) from the runner's Visual Studio redist folder.
+name: vcredist
+on:
+  push:
+    branches: [vcredist]
+permissions:
+  contents: read
+jobs:
+  collect:
+    runs-on: windows-2022
+    steps:
+      - name: Collect
+        shell: pwsh
+        run: |
+          $vs = "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Redist\MSVC"
+          $ver = (Get-ChildItem $vs -Directory | Where-Object { $_.Name -match '^\d+\.' } | Sort-Object Name -Descending | Select-Object -First 1).FullName
+          Write-Host "redist: $ver"
+          New-Item -ItemType Directory -Force -Path vcredist | Out-Null
+          Get-ChildItem "$ver\x64" -Directory | Where-Object { $_.Name -match '^Microsoft\.VC\d+\.(CRT|OpenMP)$' } | ForEach-Object {
+            Write-Host "from $($_.FullName)"; Copy-Item "$($_.FullName)\*.dll" vcredist\ }
+          Get-ChildItem vcredist | ForEach-Object { "{0}  {1}  {2}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name, (Get-AuthenticodeSignature $_.FullName).SignerCertificate.Subject }
+          7z a vcredist-x64.zip .\vcredist\*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vcredist-x64
+          path: vcredist-x64.zip
+          retention-days: 7
